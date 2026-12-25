@@ -38,14 +38,13 @@
     SWORD_ZONE_W: 160,
     SWORD_SPACING: 320,
     SWORD_WARN: 420,
-    // judgment ("光柱审判") assumes 18 players: 2 under the boss and 8 on each side.
+    // judgment ("光柱审判") assumes 18 players scattered over the arena: one pillar lands on the
+    // player's position at cast time, the other 17 are rolled at random along the floor.
     // Timing from the WZ frames: the boss's hands glow yellow for ~0.7s, then every target is
     // marked at once with a light-pillar effect, and all pillars land together ~2.2s later.
     JUDGMENT_PLAYERS: 18,
-    JUDGMENT_UNDER: 2,
-    JUDGMENT_UNDER_OFFSET: 55,
-    JUDGMENT_SIDE_FIRST: 215,
-    JUDGMENT_SIDE_STEP: 160,
+    JUDGMENT_MIN_GAP: 140,
+    JUDGMENT_EDGE_PAD: 40,
     JUDGMENT_HAND_GLOW: 700,
     JUDGMENT_MARK_DELAY: 2200,
     SWORDRAIN_HIT_FRAC: 0.35,
@@ -88,6 +87,19 @@
   function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
   function sign(v) { return v > 0 ? 1 : v < 0 ? -1 : 0; }
   function randRange(rng, lo, hi) { return lo + rng() * (hi - lo); }
+  // n points inside [lo, hi], every gap at least `gap`; the leftover slack is split randomly.
+  function randomSpaced(lo, hi, n, gap, rng) {
+    var out = [];
+    if (n <= 0 || hi < lo) return out;
+    var slack = Math.max(0, (hi - lo) - (n - 1) * gap);
+    var cuts = [];
+    for (var i = 0; i < n; i++) cuts.push(rng() * slack);
+    cuts.sort(function (a, b) { return a - b; });
+    var x = lo + cuts[0];
+    out.push(x);
+    for (var j = 1; j < n; j++) { x += gap + (cuts[j] - cuts[j - 1]); out.push(x); }
+    return out;
+  }
   function rectsIntersect(a, b) { return a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1; }
   function rangeBox(x, y, facing, lt, rb) {
     // WZ mob attack ranges are authored with the mob facing LEFT (negative x = in front).
@@ -282,10 +294,10 @@
     }
 
     // ------------------------------------------------------------------ damage
-    function calcPlayerLine(skill, isLastHit) {
+    function calcPlayerLine(skill, isLastHit, mult) {
       var p = st.player;
       var power = ((js.mainStat * 4 + js.subStat) / 100) * js.atk;
-      var raw = power * (skill.dmgPct / 100) * job.demoScale;
+      var raw = power * (skill.dmgPct / 100) * job.demoScale * (mult || 1);
       var elem = skillElemMult(skill);
       var bossDef = job.isMage ? st.phase.mdd : st.phase.pdd;
       var defMult = 1 - bossDef / (bossDef + C.PDD_K);
@@ -324,9 +336,10 @@
       };
     }
 
-    function resolvePlayerAttack(skill, nHits, markIdx, isLastMark) {
+    function resolvePlayerAttack(skill, nHits, markIdx, isLastMark, hitBase) {
       var p = st.player;
       nHits = nHits || skill.hits;
+      hitBase = hitBase || 0;
       var box = playerAttackBox(skill);
       var dark = statusActiveId(p, DISEASE.DARK);
       var mark = { skillId: skill.id, markIdx: markIdx || 0, facing: p.facing, hitBoss: false, minionUids: [], x: p.x + p.facing * 70, y: p.y - 50 };
@@ -353,7 +366,9 @@
       if (hitBoss) {
         var total = 0, lines = [], crits = 0;
         for (var h = 0; h < nHits; h++) {
-          var r = calcPlayerLine(skill, !!isLastMark && h === nHits - 1);
+          // hitMults (光速拳: last two hits x2 / x4, BeiDou client)
+          var hm = (skill.hitMults && skill.hitMults[hitBase + h]) || 1;
+          var r = calcPlayerLine(skill, !!isLastMark && h === nHits - 1, hm);
           lines.push(r.dmg); total += r.dmg; if (r.crit) crits++;
         }
         b.hp = Math.max(0, b.hp - total);
@@ -506,8 +521,13 @@
       var cd = p.cooldowns[skill.id] || 0;
       if (st.t < cd) return false;
       if (p.mp < skill.mpCon) { emit("blocked", { reason: "mp" }); return false; }
+      if (skill.hpMinPct != null && p.hp <= p.maxHp * skill.hpMinPct / 100) { emit("blocked", { reason: "hp" }); return false; }
       if (skillElemMult(skill) <= 0) { emit("blocked", { reason: "immune", elem: skill.elemName }); return false; }
       p.mp -= skill.mpCon;
+      if (skill.hpCostPct) {
+        // 龙咆哮: BeiDou client — consumes 30% of current HP per cast
+        p.hp = Math.max(1, p.hp - Math.max(1, Math.round(p.hp * skill.hpCostPct / 100)));
+      }
       // real cast delay from the WZ action timeline; repeat interval from the job table.
       // The job's weapon speed (+ permanent booster) compresses the whole timeline.
       var spd = p.atkSpd || 1;
@@ -748,7 +768,9 @@
         if (stunned || seduced) break;
         var markIdx = p.attack.nextMark;
         p.attack.nextMark++;
-        resolvePlayerAttack(p.attack.skill, p.attack.markHits[markIdx], markIdx, markIdx === p.attack.marks.length - 1);
+        var hitBase = p.attack.hitsDone || 0;
+        p.attack.hitsDone = hitBase + (p.attack.markHits[markIdx] || 0);
+        resolvePlayerAttack(p.attack.skill, p.attack.markHits[markIdx], markIdx, markIdx === p.attack.marks.length - 1, hitBase);
         if (st.over || st.mode !== "fight" || !p.attack) break;
       }
       if (p.state === "attack" && st.t >= p.lockUntil) { p.state = "idle"; p.attack = null; p.moveAct = null; }
@@ -903,25 +925,26 @@
         act.warnAt = warnAt;
       }
       if (a.key === "judgment") {
-        // Hand glow first, then all 18 marker pillars (2 under the boss, 8 per side) appear at once
-        // and land together JUDGMENT_MARK_DELAY later; each pillar's hitAt is that shared impact time.
+        // Hand glow first, then all marker pillars appear at once and land together
+        // JUDGMENT_MARK_DELAY later. Targets are rolled at cast time: one on the player and 17
+        // random spots along the floor, at least JUDGMENT_MIN_GAP apart so gaps are always safe.
         act.markAt = st.t + C.JUDGMENT_HAND_GLOW;
         act.pillarHitAt = act.markAt + C.JUDGMENT_MARK_DELAY;
         act.hitAt = act.pillarHitAt;
+        var fl = B.arena.floor, pad = C.JUDGMENT_EDGE_PAD, gap = C.JUDGMENT_MIN_GAP;
+        var px = clamp(p.x, fl.x1 + pad, fl.x2 - pad);
+        var rest = Math.max(0, C.JUDGMENT_PLAYERS - 1);
+        var wL = Math.max(0, (px - gap) - (fl.x1 + pad));
+        var wR = Math.max(0, (fl.x2 - pad) - (px + gap));
+        var maxL = wL > 0 ? Math.floor(wL / gap) + 1 : 0;
+        var maxR = wR > 0 ? Math.floor(wR / gap) + 1 : 0;
+        var nL = clamp(Math.round(rest * wL / (wL + wR)), Math.max(0, rest - maxR), Math.min(rest, maxL));
+        var xs = randomSpaced(fl.x1 + pad, px - gap, nL, gap, st.rng)
+          .concat([px])
+          .concat(randomSpaced(px + gap, fl.x2 - pad, rest - nL, gap, st.rng));
         act.pillars = [];
         act.pillarIdx = 0;
-        var underN = C.JUDGMENT_UNDER;
-        var sidePairs = Math.max(0, (C.JUDGMENT_PLAYERS - underN) / 2);
-        var k;
-        for (k = 0; k < underN; k++) {
-          var ux = (k - (underN - 1) / 2) * 2 * C.JUDGMENT_UNDER_OFFSET;
-          act.pillars.push({ dx: ux, hitAt: act.pillarHitAt });
-        }
-        for (k = 0; k < sidePairs; k++) {
-          var sx = C.JUDGMENT_SIDE_FIRST + k * C.JUDGMENT_SIDE_STEP;
-          act.pillars.push({ dx: -sx, hitAt: act.pillarHitAt });
-          act.pillars.push({ dx: sx, hitAt: act.pillarHitAt });
-        }
+        for (var k = 0; k < xs.length; k++) act.pillars.push({ dx: xs[k] - b.x, hitAt: act.pillarHitAt });
         act.pillarCount = act.pillars.length;
       }
       b.action = act;

@@ -845,6 +845,7 @@
           break;
         case "blocked":
           if (ev.reason === "mp") toast("MP 不足", 900);
+          else if (ev.reason === "hp") toast("HP 不足：需高于 50%", 1100);
           else if (ev.reason === "seal") toast("被封印：无法使用技能", 1100);
           else if (ev.reason === "curse") toast("被诅咒：无法使用药水", 1100);
           else if (ev.reason === "charm") toast("被魅惑：无法使用药水", 1100);
