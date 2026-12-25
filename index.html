@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>班·雷昂 模拟挑战 · 像素动作战斗 Demo</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <!-- 准备页 -->
+  <section id="view-prep" class="view">
+    <header class="ms-titlebar">
+      <div class="ms-title">班·雷昂 模拟挑战</div>
+      <div class="ms-sub">WingsMS v1.33.29 原版数据</div>
+    </header>
+    <div class="prep-grid">
+      <aside class="ms-window job-pane">
+        <div class="ms-win-title">职业选择 <span class="ms-win-hint" id="jobCountHint">职业</span></div>
+        <div class="group-tabs" id="groupTabs"></div>
+        <div class="job-grid" id="jobGrid"></div>
+        <div class="char-preview">
+          <canvas id="charPreview" width="160" height="140"></canvas>
+          <div class="char-name" id="charPreviewName"></div>
+        </div>
+      </aside>
+      <main class="ms-window detail-pane">
+        <div class="ms-win-title">职业详情</div>
+        <div id="jobDetail"></div>
+      </main>
+      <section class="ms-window cfg-pane">
+        <div class="ms-win-title">开局配置</div>
+        <div id="cfgPanel">
+          <div class="cfg-row"><label>初始阶段</label><div class="phase-picks" id="phasePicks"></div></div>
+          <div class="phase-info" id="phaseInfo"></div>
+          <div class="cfg-row"><label for="cfgMinutes">每阶段时长（分钟）</label><input id="cfgMinutes" type="number" min="0.5" max="10" step="0.5" value="2"></div>
+          <div class="cfg-row"><label for="cfgHits">小怪受击次数</label><input id="cfgHits" type="number" min="1" max="20" step="1" value="3"></div>
+          <div class="cfg-row check"><label for="cfgHints"><input id="cfgHints" type="checkbox" checked> 战斗中显示技能名与躲避提示</label></div>
+          <div class="cfg-row check"><label for="cfgDisableMinions"><input id="cfgDisableMinions" type="checkbox"> 禁用小怪</label></div>
+          <div class="cfg-actions">
+            <button class="ms-btn" id="btnKeys">快捷键设置…</button>
+            <button class="ms-btn primary" id="btnStart">开始挑战</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </section>
+
+  <!-- 战斗页 -->
+  <section id="view-battle" class="view" hidden>
+    <div class="battle-wrap">
+      <div class="battle-top">
+        <span id="battleTitle"></span>
+        <button class="ms-btn small" id="btnQuit">退出挑战 (Esc)</button>
+      </div>
+      <div class="canvas-holder">
+        <canvas id="stage" width="800" height="600"></canvas>
+      </div>
+      <div class="battle-hint" id="battleHint"></div>
+    </div>
+  </section>
+
+  <!-- 结算 -->
+  <div id="resultMask" class="result-mask" hidden>
+    <div class="ms-window result-window">
+      <div class="ms-win-title">挑战结果</div>
+      <div id="resultBody"></div>
+      <div class="result-actions">
+        <button class="ms-btn primary" id="btnRetry">再战一次</button>
+        <button class="ms-btn" id="btnBack">返回准备</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 快捷键设置 -->
+  <div id="keyMask" class="result-mask" hidden>
+    <div class="ms-window kc-window">
+      <div class="ms-win-title">快捷键设置 <span class="ms-win-hint" id="kcJobName"></span></div>
+      <div class="kc-tip" id="kcTip"></div>
+      <div class="kc-list" id="kcList"></div>
+      <div class="kc-actions">
+        <button class="ms-btn" id="btnKcDefault">恢复默认</button>
+        <button class="ms-btn primary" id="btnKcClose">完成</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="data.js"></script>
+<script src="battle.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
