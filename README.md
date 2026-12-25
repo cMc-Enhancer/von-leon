@@ -2,7 +2,7 @@
 
 > **在线试玩：<https://cmc-enhancer.github.io/von-leon/>**（GitHub Pages，电脑浏览器打开即可）
 >
-> 发布仓库只包含可直接运行的静态页面：`index.html`、`style.css`、`app.js`、`battle.js`、`data.js` 与 `assets/`（2271 个无损 WebP，约 56 MB），存放在 `G:\Game\WingsMS\von-leon`；数据提取脚本 `extract.py` / `wz.py` / `compose.py` 与回归机器人 `test_bot.js` 不在仓库内；下方文档保留完整的数据来源与规则说明。
+> 发布仓库只包含可直接运行的静态页面：`index.html`、`style.css`、`app.js`、`battle.js`、`data.js`、`sw.js` 与 `assets/`（2271 个 WebP：小图无损、大图有损 q85，约 40 MB），存放在 `G:\Game\WingsMS\von-leon`；数据提取脚本 `extract.py` / `wz.py` / `compose.py` 与回归机器人 `test_bot.js` 不在仓库内；下方文档保留完整的数据来源与规则说明。
 
 
 用 WingsMS 客户端本地 `.wz` 文件里的真实数据驱动的纯前端动作小游戏：选择 13 个职业之一（冒险家 12 + 龙神），
@@ -371,7 +371,8 @@ range 以 Boss **朝左** 为基准：`lt` 为远端（负 x 为前方），`rb`
 | `extract.py` | 提取 Boss / MobSkill / 小怪 / 角色 / 道具 / 职业 / 地图 / UI、技能动画与特效、被动/位移/无敌技能、13 职业各自的套装与武器外观、武器速度与常驻快速武器数据，输出 `data.js`、`data.json`、`assets/` |
 | `data.js` / `data.json` | 提取结果（`data.js` 是 `window.WINGS_DATA = {...}`，页面直接加载） |
 | `battle.js` | 动作战斗引擎（UMD：浏览器 `window.BattleEngine`，Node 里 `require`）：输入队列、平台物理、Boss AI、招式与状态、小怪、阶段切换、事件队列 |
-| `app.js` | 准备页、快捷键设置、键盘输入、rAF 主循环、Canvas 渲染（场景/角色/Boss/小怪/特效/HUD/过渡/结算） |
+| `app.js` | 准备页、快捷键设置、键盘输入、rAF 主循环、Canvas 渲染（场景/角色/Boss/小怪/特效/HUD/过渡/结算）；素材预加载 / 核心集 / 渐进加载 / 就绪门控 / Service Worker 注册 |
+| `sw.js` | Service Worker：应用壳网络优先、`assets/` 缓存优先（`ASSET_VERSION` 控制素材缓存版本） |
 | `index.html` / `style.css` | 冒险岛 v92 窗口风的页面结构与样式（含窄屏布局） |
 | `test_bot.js` | Node 无界面机器人：带闪避与解控策略，批量跑引擎统计胜率/用时/死因 |
 | `assets/map/` | `arena.webp`（接见室 4190×709）、`jail.webp`（空中监狱）、`bg/`（blizzardCastle 原图 + 动画帧） |
@@ -381,7 +382,15 @@ range 以 Boss **朝左** 为基准：`lt` 为远端（负 x 为前方），`rb`
 | `assets/skills/s<技能id>/`、`assets/skills/*.webp` | 技能施放 `effect` / 命中 `hit` / 弹道 `ball` / `special` 特效帧（来自 `Skill.wz`），以及技能与被动/位移/无敌技能的图标（`assets/ui/sk_<id>.webp`） |
 | `assets/jobs/`、`assets/ui/` | 职业图标（各职业招牌技能图标，32×32）、StatusBar 切片、状态图标（120/121/122/123/124/125/126/128/132 + 护盾/冰封/放逐）、物品图标 |
 
-素材总计 2271 个文件、约 56 MB——全部以**无损 WebP**导出（`compose.save_webp`：`lossless=True`，与 PNG 像素逐一相同，体积约为 PNG 的一半，之前 PNG 版约 121 MB）。点击「开始挑战」时**阻塞载入**的只有进入战斗立刻要用的部分（场景、空中监狱、背景、Boss 站立 / 移动 / 受击 / 死亡、起始阶段的全部招式与特殊技帧、小怪、当前职业动作帧与技能特效、UI，约 21–36 MB、600–800 个文件），按钮实时显示 `载入中 XX%`；每张图失败自动重试最多 2 次（`?r=n` 绕过缓存），没有硬超时，加载完成才会进入战斗，避免帧未就绪导致角色 / Boss 动作在施放瞬间「隐形」。**其余两个阶段的 Boss 帧**（约 27–38 MB）在开战 1.5 秒后于后台预取，切阶段时已就绪。之前 PNG 版在 15 秒硬超时后照常开战、未加载完的帧直接跳过绘制，在 GitHub Pages 慢速网络下就会出现「入场后角色 / Boss 技能看不见」。
+素材总计 2271 个文件、约 **39.6 MB**，全部为 WebP：小图（像素帧、UI 切片、小怪、角色帧等，1634 个 / 6.0 MB）用**无损**，大图（≥ 40,000 像素的 Boss 大帧、背景、场景、龙神技能特效等，637 个 / 33.6 MB）用**有损 q85**（`compose.save_webp`：两路编码取较小者；全无损版 56.3 MB，PNG 版约 121 MB）。
+
+**开战加载流程（2026-12-25 末优化）**：
+- **准备页后台预加载**：打开页面（以及切换职业 / 起始阶段）后 250ms，就在后台静默加载当前选择的核心集，加载完再接着加载该阶段的 Boss 招式帧；用户选职业、看说明的时间里素材已就绪，「开始挑战」通常瞬间进入（`schedulePreload`；并发调用 `loadAll` 共享同一请求，不会重复下载）。
+- **核心集开门**（`collectBattleAssets`）：点「开始挑战」时只等场景、背景、Boss 站立 / 移动 / 受击、小怪、当前职业动作帧与技能特效、UI，**4.3–7.7 MB / 435–490 个文件**（之前 21–36 MB / 600–880）。按钮实时显示 `载入中 XX%`；每张图失败自动重试最多 2 次（`?r=n` 绕过缓存），没有硬超时。
+- **Boss 招式帧渐进加载 + 就绪门控**（`variantBattleAssets` + `readyAttack` / `readySpecial`）：开战后 0.3 秒开始加载起始阶段的 18 根光柱 / 招式 / 特殊技帧、空中监狱场景与 Boss 死亡帧（简单约 9.9 MB、困难约 15.8 MB）；引擎只把「帧已全部载入」的招式放进候选池（`attackPool`）或视为特殊技就绪（`specialReady`），放逐还会等监狱场景就绪，死亡帧未就绪时用站立帧代替——因此慢网络下只会让 Boss 多站 / 多走一会儿，**不会出现招式播到一半隐形的帧**。
+- **其余阶段后台预取**：起始阶段的招式帧加载完后，再依次加载另外两个阶段的 Boss 帧（约 20–26 MB），切阶段时已就绪。
+- **Service Worker 缓存**（`sw.js`，https 或 localhost 下生效）：应用壳（HTML / JS / CSS / `data.js`）走**网络优先**（在线时永远拿最新代码，离线回退缓存）；`assets/` 走**缓存优先**（首次访问后重开页面 0 下载，可离线游玩）。素材重新生成后需要把 `sw.js` 里的 `ASSET_VERSION` 改大以丢弃旧缓存。
+- 之前 PNG 版在 15 秒硬超时后照常开战、未加载完的帧直接跳过绘制，在 GitHub Pages 慢速网络下就会出现「入场后角色 / Boss 技能看不见」。
 
 ## 数据来源
 
@@ -415,7 +424,7 @@ python extract.py
 ```
 
 - 依赖：Python 3 + `numpy`、`cryptography`、`Pillow`；首次全量导出约 3~5 分钟（Boss 三阶段大尺寸帧 + 地图 + 13 职业角色帧与技能特效），素材已存在时会按内容签名跳过。
-- 脚本会重写 `data.js`、`data.json`、`assets/`（`assets/map/arena.webp`、`assets/map/jail.webp`、`assets/map/bg/`、`assets/boss/<mobId>/`、`assets/boss/shared/`、`assets/boss/fx/`、`assets/mob/<mobId>/`、`assets/char/<jobKey>/`、`assets/ui/`、`assets/skills/`（含 `s<id>/` 特效帧）、`assets/jobs/`），所有帧均为无损 WebP（`compose.ASSET_EXT = "webp"`）。
+- 脚本会重写 `data.js`、`data.json`、`assets/`（`assets/map/arena.webp`、`assets/map/jail.webp`、`assets/map/bg/`、`assets/boss/<mobId>/`、`assets/boss/shared/`、`assets/boss/fx/`、`assets/mob/<mobId>/`、`assets/char/<jobKey>/`、`assets/ui/`、`assets/skills/`（含 `s<id>/` 特效帧）、`assets/jobs/`），所有帧均为 WebP：小图无损，≥ 40,000 像素的大图在无损与有损 q85 之间取较小者（`compose.save_webp` / `ASSET_EXT = "webp"` / `LOSSY_MIN_PIXELS = 40000`）；重导后若已部署过，记得把 `von-leon/sw.js` 的 `ASSET_VERSION` 改大。
 - 若要改职业预设（面板数值、技能顺序、装备外观、被动/位移/无敌映射、技能时长），改 `extract.py` 里的 `JOBS` / `JOB_GEAR`（13 个职业的套装部件、武器 id、常驻快速武器技能 id）/ `PASSIVE_MAP` / `MOBILITY_MAP` / `INV_MAP` / `CAST_TABLE` 后重新导出；攻速映射参数是 `SPEED_STEP` / `MAGE_BASE_SPEED` / `SPEED_LABELS`。
 
 ## 已知简化与局限

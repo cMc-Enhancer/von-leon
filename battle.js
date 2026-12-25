@@ -115,7 +115,11 @@
       startPhase: clamp(opts.startPhase != null ? opts.startPhase : B.defaults.startPhase, 0, variants.length - 1),
       phaseMinutes: Math.max(0.2, opts.phaseMinutes != null ? opts.phaseMinutes : B.defaults.phaseMinutes),
       minionHits: Math.max(1, Math.round(opts.minionHits != null ? opts.minionHits : B.defaults.minionHits)),
-      disableMinions: !!opts.disableMinions
+      disableMinions: !!opts.disableMinions,
+      // optional asset-readiness gates (the browser streams Boss move sprites in after the fight opens;
+      // a move is only picked once its frames are loaded, so nothing invisible is ever played)
+      readyAttack: typeof opts.readyAttack === "function" ? opts.readyAttack : null,
+      readySpecial: typeof opts.readySpecial === "function" ? opts.readySpecial : null
     };
     var seed = opts.seed != null ? opts.seed : (Date.now() & 0x7fffffff);
     var skills = job.skills.filter(function (s) { return s.role === "main"; })
@@ -835,11 +839,15 @@
         if (sp.limit != null && own >= sp.limit) return false;
         if (sp.wzSkill === 170 && own >= 30) return false;
       }
+      if (cfg.readySpecial && !cfg.readySpecial(sp)) return false;
       if (sp.kind === "freeze" && statusActiveId(st.player, DISEASE.FREEZE)) return false;
       if (sp.kind === "shield" && bossShielded()) return false;
       return true;
     }
 
+    function attackAssetsReady(a) {
+      return !cfg.readyAttack || !!cfg.readyAttack(a);
+    }
     function attackPool(facing) {
       var p = st.player, b = st.boss, rect = playerRect();
       var out = [];
@@ -848,8 +856,9 @@
         var a = st.phase.attacks[i];
         // judgment is a map-wide pillar barrage (its WZ hit box is only the 70px caster column),
         // so it is eligible at any distance and never gates whether the boss engages.
-        if (a.key === "judgment") { out.push(a); continue; }
+        if (a.key === "judgment") { if (attackAssetsReady(a)) out.push(a); continue; }
         if (!a.range) continue;
+        if (!attackAssetsReady(a)) continue;
         // The WZ range is the hit box; the boss only decides to attack when the target is
         // within `reach` px (so long-reach moves like the 850px sword beam are used up close).
         var box = rangeBox(b.x, b.y, facing, a.range.lt, a.range.rb);
