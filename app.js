@@ -695,7 +695,7 @@
         case "bossAttack":
           if (ui.showHints) {
             if (ev.key === "swordrain") toast("连环剑雨！躲到落点之间的空隙", 1400);
-            else if (ev.key === "judgment") toast("光柱审判！躲到光柱之间的空隙", 1400);
+            else if (ev.key === "judgment") toast("光柱审判！光柱标记后 2.2 秒同时落下，躲到光柱之间的空隙", 2900);
             else if (ev.key === "lasereye") toast("狮王激光眼！跳起来（Alt）越过光束；中招会强制趴下并被魅惑 5 秒（不能吃药）", 1600);
             else if (ev.key === "sentence") toast("狮王剑·断罪（横向冲击波）！按住 ↓ 趴下躲避（命中后 HP/MP 变为 1，30% 概率眩晕 2 秒）", 1600);
           }

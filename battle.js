@@ -39,13 +39,15 @@
     SWORD_SPACING: 320,
     SWORD_WARN: 420,
     // judgment ("光柱审判") assumes 18 players: 2 under the boss and 8 on each side.
+    // Timing from the WZ frames: the boss's hands glow yellow for ~0.7s, then every target is
+    // marked at once with a light-pillar effect, and all pillars land together ~2.2s later.
     JUDGMENT_PLAYERS: 18,
     JUDGMENT_UNDER: 2,
     JUDGMENT_UNDER_OFFSET: 55,
     JUDGMENT_SIDE_FIRST: 215,
     JUDGMENT_SIDE_STEP: 160,
-    JUDGMENT_MIN_GAP: 60,
-    JUDGMENT_WARN: 600,
+    JUDGMENT_HAND_GLOW: 700,
+    JUDGMENT_MARK_DELAY: 2200,
     SWORDRAIN_HIT_FRAC: 0.35,
     BANISH_RETURN_INVULN: 1500,
     TRANSITION_MS: 1700,
@@ -892,22 +894,24 @@
         act.warnAt = warnAt;
       }
       if (a.key === "judgment") {
-        // 18 assumed players: 2 under the boss, 8 on each side; pairs drop from the center outwards.
+        // Hand glow first, then all 18 marker pillars (2 under the boss, 8 per side) appear at once
+        // and land together JUDGMENT_MARK_DELAY later; each pillar's hitAt is that shared impact time.
+        act.markAt = st.t + C.JUDGMENT_HAND_GLOW;
+        act.pillarHitAt = act.markAt + C.JUDGMENT_MARK_DELAY;
+        act.hitAt = act.pillarHitAt;
         act.pillars = [];
         act.pillarIdx = 0;
         var underN = C.JUDGMENT_UNDER;
         var sidePairs = Math.max(0, (C.JUDGMENT_PLAYERS - underN) / 2);
-        var gap = Math.max(C.JUDGMENT_MIN_GAP, Math.floor((a.after - a.hitAt - 60) / Math.max(1, sidePairs)));
         var k;
         for (k = 0; k < underN; k++) {
           var ux = (k - (underN - 1) / 2) * 2 * C.JUDGMENT_UNDER_OFFSET;
-          act.pillars.push({ dx: ux, hitAt: st.t + a.hitAt });
+          act.pillars.push({ dx: ux, hitAt: act.pillarHitAt });
         }
         for (k = 0; k < sidePairs; k++) {
           var sx = C.JUDGMENT_SIDE_FIRST + k * C.JUDGMENT_SIDE_STEP;
-          var ht = st.t + a.hitAt + (k + 1) * gap;
-          act.pillars.push({ dx: -sx, hitAt: ht });
-          act.pillars.push({ dx: sx, hitAt: ht });
+          act.pillars.push({ dx: -sx, hitAt: act.pillarHitAt });
+          act.pillars.push({ dx: sx, hitAt: act.pillarHitAt });
         }
         act.pillarCount = act.pillars.length;
       }
@@ -1064,15 +1068,16 @@
         if (st.t >= z.doneAt) st.zones.splice(i, 1);
       }
       if (st.over) return;
-      // judgment pillars (scheduled during the action)
+      // judgment pillars: after the hand glow, every target is marked at the same moment
       if (b.action && b.action.kind === "attack" && b.action.def.key === "judgment") {
         var act2 = b.action;
-        while (act2.pillarIdx < act2.pillarCount && st.t >= act2.pillars[act2.pillarIdx].hitAt - C.JUDGMENT_WARN) {
-          var j = act2.pillarIdx;
-          var pl = act2.pillars[j];
-          var targetX = clamp(b.x + pl.dx, B.arena.floor.x1 + 40, B.arena.floor.x2 - 40);
-          makeSpecialHazard(act2, j, pl.hitAt, targetX);
-          act2.pillarIdx++;
+        if (act2.pillarIdx < act2.pillarCount && st.t >= act2.markAt) {
+          for (var j = 0; j < act2.pillarCount; j++) {
+            var pl = act2.pillars[j];
+            var targetX = clamp(b.x + pl.dx, B.arena.floor.x1 + 40, B.arena.floor.x2 - 40);
+            makeSpecialHazard(act2, j, pl.hitAt, targetX);
+          }
+          act2.pillarIdx = act2.pillarCount;
         }
       }
       for (i = st.hazards.length - 1; i >= 0; i--) {
