@@ -844,6 +844,9 @@
       var reach = C.BOSS_TRIGGER_REACH;
       for (var i = 0; i < st.phase.attacks.length; i++) {
         var a = st.phase.attacks[i];
+        // judgment is a map-wide pillar barrage (its WZ hit box is only the 70px caster column),
+        // so it is eligible at any distance and never gates whether the boss engages.
+        if (a.key === "judgment") { out.push(a); continue; }
         if (!a.range) continue;
         // The WZ range is the hit box; the boss only decides to attack when the target is
         // within `reach` px (so long-reach moves like the 850px sword beam are used up close).
@@ -852,6 +855,13 @@
         if (inBox(box, rect)) out.push(a);
       }
       return out;
+    }
+    // A pool holding nothing but judgment means the player is outside every other attack's range:
+    // keep closing in instead of standing still and sniping with judgment.
+    function needsChase(pool) {
+      var b = st.boss, p = st.player;
+      for (var i = 0; i < pool.length; i++) if (pool[i].key !== "judgment") return false;
+      return Math.abs(p.x - b.x) >= C.MINION_STOP_DIST;
     }
 
     function startAttack(a) {
@@ -1094,9 +1104,9 @@
         var rt = ready[Math.floor(st.rng() * ready.length)];
         if (st.rng() * 100 < (rt.def.prop != null ? rt.def.prop : 100)) { startSpecial(rt); return; }
       }
-      // 2) attacks whose range covers the player
+      // 2) attacks whose range covers the player (judgment is always in the pool)
       var pool = attackPool(facing);
-      if (pool.length) {
+      if (pool.length && !needsChase(pool)) {
         var a = pool[Math.floor(st.rng() * pool.length)];
         startAttack(a);
         return;
@@ -1134,7 +1144,7 @@
             var pool = attackPool(b.facing);
             var anySp = false;
             for (var i = 0; i < b.specials.length; i++) if (specialReady(b.specials[i])) anySp = true;
-            if (pool.length || anySp) { b.state = "idle"; b.anim = "stand"; b.animStart = st.t; b.nextThinkAt = st.t; }
+            if ((pool.length && !needsChase(pool)) || anySp) { b.state = "idle"; b.anim = "stand"; b.animStart = st.t; b.nextThinkAt = st.t; }
             else b.nextThinkAt = st.t + 100;
           } else { b.state = "idle"; b.nextThinkAt = st.t + 200; }
         }
