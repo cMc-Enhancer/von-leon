@@ -2,7 +2,7 @@
 
 > **在线试玩：<https://cmc-enhancer.github.io/von-leon/>**（GitHub Pages，电脑浏览器打开即可）
 >
-> 本仓库只包含可直接运行的静态页面：`index.html`、`style.css`、`app.js`、`battle.js`、`data.js` 与 `assets/`（共约 128 MB）。数据提取脚本 `extract.py` / `wz.py` / `compose.py` 与回归机器人 `test_bot.js` 不在仓库内；下方文档保留完整的数据来源与规则说明。
+> 发布仓库只包含可直接运行的静态页面：`index.html`、`style.css`、`app.js`、`battle.js`、`data.js` 与 `assets/`（约 128 MB），存放在 `G:\Game\WingsMS\von-leon`；数据提取脚本 `extract.py` / `wz.py` / `compose.py` 与回归机器人 `test_bot.js` 不在仓库内；下方文档保留完整的数据来源与规则说明。
 
 
 用 WingsMS 客户端本地 `.wz` 文件里的真实数据驱动的纯前端动作小游戏：选择 13 个职业之一（冒险家 12 + 龙神），
