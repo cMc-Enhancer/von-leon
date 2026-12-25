@@ -61,21 +61,30 @@
     return im;
   }
   function ready(im) { return im && im.complete && im.naturalWidth > 0; }
-  function loadAll(paths) {
+  function loadAll(paths, onProgress) {
     var uniq = [], seen = {};
     paths.forEach(function (p) { if (p && !seen[p]) { seen[p] = true; uniq.push(p); } });
     var done = 0, total = uniq.length;
     return new Promise(function (resolve) {
       if (!total) return resolve();
+      function tick() { done++; if (onProgress) onProgress(done, total); if (done >= total) resolve(); }
       uniq.forEach(function (p) {
-        var im = img(p);
-        var fin = function () { done++; if (done >= total) resolve(); };
-        if (im.complete) { if (im.naturalWidth === 0) im.src = p + "?r=" + Date.now(); else return fin(); }
-        im.addEventListener("load", fin, { once: true });
-        im.addEventListener("error", fin, { once: true });
-        if (!im.src) im.src = p;
+        var im = IMG[p];
+        if (im && im.__ok) return tick();
+        if (!im) { im = new Image(); IMG[p] = im; }
+        if (im.complete && im.naturalWidth > 0) { im.__ok = true; return tick(); }
+        var tries = 0;
+        function attempt() {
+          im.onload = function () { im.onload = im.onerror = null; im.__ok = true; tick(); };
+          im.onerror = function () {
+            im.onload = im.onerror = null;
+            if (++tries <= 2) setTimeout(attempt, 500 * tries);
+            else { console.warn("asset failed to load: " + p); tick(); }
+          };
+          im.src = tries ? p + (p.indexOf("?") < 0 ? "?" : "&") + "r=" + tries : p;
+        }
+        attempt();
       });
-      setTimeout(resolve, 15000);
     });
   }
 
@@ -502,15 +511,20 @@
     return paths;
   }
   function collectBattleAssets(job, variantIndex) {
-    var paths = [B.arena.scene, B.jail.scene];
+    // blocking set for battle start: scenes, boss anims, everything the starting phase can play right away
+    // (attacks and specials — starting mid-way unlocks specials immediately), minions, job kit, UI.
+    // other phases' variants stream in afterwards; by the time a phase transition happens they are loaded.
+    var paths = [B.arena.scene];
+    if (B.jail && B.jail.scene) paths.push(B.jail.scene);
     for (var bs in B.bg) {
       var g = B.bg[bs];
       for (var n in g.back) paths.push(g.back[n].file);
       for (var a in g.ani) g.ani[a].forEach(function (f) { paths.push(f.file); });
     }
     ["stand", "move", "hit1", "die1"].forEach(function (k) { (DATA.boss.anims[k] || []).forEach(function (f) { paths.push(f.file); }); });
-    // only the starting phase's boss frames block first paint; later phases are prefetched in the background
-    variantAssetPaths(VARIANTS[variantIndex != null ? variantIndex : ui.startPhase], paths);
+    // only the starting phase's attack/effect/warning/hit frames block first paint
+    var v0 = VARIANTS[variantIndex != null ? variantIndex : ui.startPhase];
+    variantAssetPaths(v0, paths);
     for (var mid in B.minions) {
       var ms = B.minions[mid].anims;
       for (var an in ms) ms[an].forEach(function (f) { paths.push(f.file); });
@@ -541,6 +555,12 @@
     jobSkills(job).forEach(function (s) { paths.push(s.icon); });
     return paths;
   }
+  function deferredBattleAssets(variantIndex) {
+    // non-blocking set: prefetched once the fight has started so it never competes with the first load
+    var paths = [];
+    VARIANTS.forEach(function (v, i) { if (i !== variantIndex) variantAssetPaths(v, paths); });
+    return paths;
+  }
 
   function startBattle() {
     var job = JOB_BY_KEY[ui.jobKey];
@@ -549,7 +569,7 @@
     btn.disabled = true; btn.textContent = "载入中…";
     var startIdx = ui.startPhase;
     var paths = collectBattleAssets(job, startIdx);
-    loadAll(paths).then(function () {
+    loadAll(paths, function (d, t) { btn.textContent = "载入中 " + Math.round(d * 100 / t) + "%"; }).then(function () {
       btn.disabled = false; btn.textContent = "开始挑战";
       var st = BE.createBattle(DATA, { jobKey: job.key, startPhase: ui.startPhase, phaseMinutes: ui.phaseMinutes, minionHits: ui.minionHits, disableMinions: ui.disableMinions });
       S = {
@@ -566,10 +586,10 @@
       $("battleHint").textContent = "操作：" + actionsFor(job).map(function (a) { return (S.bind[a.id] ? S.bind[a.id] + " " : "") + a.name.replace("（主攻）", "").replace("（爆发）", ""); }).join(" · ");
       S.lastTs = 0;
       S.raf = requestAnimationFrame(loop);
-      // later phases' boss frames don't block first paint; fetch them while the player fights
-      var rest = [];
-      VARIANTS.forEach(function (v, i) { if (i !== startIdx) variantAssetPaths(v, rest); });
-      setTimeout(function () { loadAll(rest); }, 300);
+      // the other phases' frames (27–38 MB) stream in after the fight is already playable; wait a moment
+      // so the first frames render smoothly first
+      var rest = deferredBattleAssets(startIdx);
+      setTimeout(function () { loadAll(rest); }, 1500);
     });
   }
 

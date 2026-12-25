@@ -2,7 +2,7 @@
 
 > **在线试玩：<https://cmc-enhancer.github.io/von-leon/>**（GitHub Pages，电脑浏览器打开即可）
 >
-> 发布仓库只包含可直接运行的静态页面：`index.html`、`style.css`、`app.js`、`battle.js`、`data.js` 与 `assets/`（约 128 MB），存放在 `G:\Game\WingsMS\von-leon`；数据提取脚本 `extract.py` / `wz.py` / `compose.py` 与回归机器人 `test_bot.js` 不在仓库内；下方文档保留完整的数据来源与规则说明。
+> 发布仓库只包含可直接运行的静态页面：`index.html`、`style.css`、`app.js`、`battle.js`、`data.js` 与 `assets/`（2271 个无损 WebP，约 56 MB），存放在 `G:\Game\WingsMS\von-leon`；数据提取脚本 `extract.py` / `wz.py` / `compose.py` 与回归机器人 `test_bot.js` 不在仓库内；下方文档保留完整的数据来源与规则说明。
 
 
 用 WingsMS 客户端本地 `.wz` 文件里的真实数据驱动的纯前端动作小游戏：选择 13 个职业之一（冒险家 12 + 龙神），
@@ -71,7 +71,7 @@ python -m http.server 8765 --directory G:/Game/WingsMS/demo
 - **命中时刻 `hitMarks`**：由动作时间线计算——单动作 `前摇 + 后摇 × (j+0.5)/段数`；多动作按段数分配到每个动作；
   WZ `hit/0/hitAfter` 存在时（天降落星 1800、圣光普照 1800、落霜冰破 1600、灵魂突刺 270、潜龙出渊 840）优先用它。
   引擎在每个命中时刻逐次结算伤害并发出 `skillMark` 事件，前端在对应时刻播放 `hit` 特效（没有 `hit` 层时改用 `special` 层，如暗杀、创世之破）并弹出该段的伤害数字。
-- **技能动画**：13 个职业各自动作帧单独合成（`assets/char/<jobKey>/sk_<技能id>_<动作序号>_<帧>.png`），施放期间角色逐帧播放；
+- **技能动画**：13 个职业各自动作帧单独合成（`assets/char/<jobKey>/sk_<技能id>_<动作序号>_<帧>.webp`），施放期间角色逐帧播放；
   同时播放 `Skill.wz` 的 `effect`（施放光环/斩击特效，可多层）与 `ball`（从角色飞向目标的弹道，按首个命中时刻前 60% 时间飞行）。
 - **施放无敌**：`skillType = 4` 的技能（侠盗 暗杀）在整段 `castMs` 内无敌（蓝色光环 + 不受伤害/异常/击退）。
 - 玩家攻击盒：以角色为中心、按职业系取攻击距离（战士 190 / 法师 420 / 弓箭手 540 / 飞侠 180 / 海盗 200），纵向为脚底上方 120 到脚底下方 10。
@@ -175,7 +175,7 @@ python -m http.server 8765 --directory G:/Game/WingsMS/demo
   引擎在每次施放时把 `castMs`、`lockMs = max(intervalMs, castMs)`、每个命中时刻 `hitMarks` 都乘以该系数（冷却时间不变）；前端据此加速技能动作帧与施放/弹道特效。
   `extract.py` 的 `greedy_rate` 使用同一系数校准 `demoScale`，所以攻速快的职业单次伤害略低、出手更频繁，中性 DPS 仍锚定约 2,400 万。
   （`SKILL` 的原始 `castMs / intervalMs` 仍保存在 `data.js`，准备页同时显示原值与攻速后的实际值。）
-- 除了 6 个基础动作（`stand1 / walk1 / jump / prone / dead / attack`），每个职业技能的可见动作帧（`sk_<id>_<n>_<i>.png`）也按该职业外观单独合成并导出。
+- 除了 6 个基础动作（`stand1 / walk1 / jump / prone / dead / attack`），每个职业技能的可见动作帧（`sk_<id>_<n>_<i>.webp`）也按该职业外观单独合成并导出。
 - 职业面板（HP/MP/属性/攻击/防御/暴击）与技能顺序是 Demo 预设，写在 `extract.py` 的 `JOBS` 里（客户端没有升级公式，公式在服务端）。
 - 每个职业的 `castMs / hitMarks / clips / fx / invuln / move` 由 `extract.py` 从 `Skill.wz` 与 `Character.wz` 推算后写入 `data.js`。
 
@@ -339,7 +339,7 @@ range 以 Boss **朝左** 为基准：`lt` 为远端（负 x 为前方），`rb`
 | 冲击波 `sentence`（狮王剑·断罪）| 命中后 `setToOne`：**HP、MP 都变为 1**；同时保留击退（可被稳如泰山抵抗、打断施法）与 **30% 概率眩晕 2 秒**（`SENTENCE_STUN_PROP` / `SENTENCE_STUN_TIME`）；WZ 原为 70% / 3 秒 | `damagePlayer` 的 `setToOne` 分支只替换伤害计算，之后的击退/泰山判定、`o.disease` 判定与普通受击共用；`resolveBossAttack` 对 `sentence` 传 `disease: {id: 123, kind: "眩晕", time: 2, prop: 30}`；`deadlyAttack` 已被 HP 恒为 1 覆盖，事件不标 `deadly` |
 | 咆哮（狮王亲卫 170）| 纯召唤：WZ 无范围框，在召唤动作 50% 处召唤 8 只小城堡石头人；**不造成眩晕** | 眩晕由断罪 `sentence` 施加，与 170 无关（`resolveSpecialHit` 的 summon 分支只调用 `spawnMinions`）；禁用小怪时召唤技能不就绪 |
 | 冰封（Boss 技能 127）| 已删除 | `extract.py` 导出 Boss 特殊技能时跳过 `sid == 127`（普通档、困难档各少一个技能槽；招式的 `action` 编号不变，其余技能动画仍按 WZ 槽位） |
-| 职业图标 | 各职业的招牌技能图标（`JOB_ICON_SKILL`：英雄 轻舞飞扬、圣骑士 连环环破、黑骑士 枪连击、火毒 天降落星、冰雷 落霜冰破、主教 圣光普照、箭神 暴风箭雨、神射手 穿透箭、隐士 三连环光击破、侠盗 一出双击、冲锋队长 光速拳、船长 急速射、龙神 魔龙分身） | `Skill.wz/<job>.img/info/icon` 对 13 个职业是同一张通用技能书图标（仅龙神另一色），所以 `extract.py` 改用该职业招牌技能的 `icon` 导出到 `assets/jobs/<key>.png`（32×32） |
+| 职业图标 | 各职业的招牌技能图标（`JOB_ICON_SKILL`：英雄 轻舞飞扬、圣骑士 连环环破、黑骑士 枪连击、火毒 天降落星、冰雷 落霜冰破、主教 圣光普照、箭神 暴风箭雨、神射手 穿透箭、隐士 三连环光击破、侠盗 一出双击、冲锋队长 光速拳、船长 急速射、龙神 魔龙分身） | `Skill.wz/<job>.img/info/icon` 对 13 个职业是同一张通用技能书图标（仅龙神另一色），所以 `extract.py` 改用该职业招牌技能的 `icon` 导出到 `assets/jobs/<key>.webp`（32×32） |
 | 跳跃 `JUMP_V` | −680 px/s（重力 1500） | 最高约 154px；起跳后约 219~688ms 内脚底高于 113px，可躲激光眼（原 −540 只有约 94px，任何招式都跳不过） |
 | 武器速度 / 攻速 | `SPEED_STEP = 0.06`，`MAGE_BASE_SPEED = 5`，下限 2 | 最终速度 = max(2, 基准 + 常驻快速武器 x)；攻速系数 = 1 + (最终速度 − 5) × 0.06，乘到 `castMs / lockMs / hitMarks` 与动画、特效时长（冷却不变） |
 | 放逐判定 | 动作 55% 时按 WZ 判定框结算 | 放逐 ±6000 宽 × 脚底 −800~+300 高（Boss 的冰封已删除） |
@@ -374,14 +374,14 @@ range 以 Boss **朝左** 为基准：`lt` 为远端（负 x 为前方），`rb`
 | `app.js` | 准备页、快捷键设置、键盘输入、rAF 主循环、Canvas 渲染（场景/角色/Boss/小怪/特效/HUD/过渡/结算） |
 | `index.html` / `style.css` | 冒险岛 v92 窗口风的页面结构与样式（含窄屏布局） |
 | `test_bot.js` | Node 无界面机器人：带闪避与解控策略，批量跑引擎统计胜率/用时/死因 |
-| `assets/map/` | `arena.png`（接见室 4190×709）、`jail.png`（空中监狱）、`bg/`（blizzardCastle 原图 + 动画帧） |
+| `assets/map/` | `arena.webp`（接见室 4190×709）、`jail.webp`（空中监狱）、`bg/`（blizzardCastle 原图 + 动画帧） |
 | `assets/boss/<mobId>/`、`assets/boss/shared/`、`assets/boss/fx/` | 三阶段 Boss 的招式 / 受击 / 预警 / 特效帧；共享的站立/移动/受击/死亡；状态特效 |
 | `assets/mob/<mobId>/` | 5 种小怪的 stand/move/attack/hit/die 帧 |
 | `assets/char/<jobKey>/` | 13 个职业各自的套装与武器外观像素帧：`stand1 / walk1 / jump / prone / dead / attack` 与全部技能动作帧 `sk_<技能id>_<动作序号>_<帧>`（武器在所有帧中常显） |
-| `assets/skills/s<技能id>/`、`assets/skills/*.png` | 技能施放 `effect` / 命中 `hit` / 弹道 `ball` / `special` 特效帧（来自 `Skill.wz`），以及技能与被动/位移/无敌技能的图标（`assets/ui/sk_<id>.png`） |
+| `assets/skills/s<技能id>/`、`assets/skills/*.webp` | 技能施放 `effect` / 命中 `hit` / 弹道 `ball` / `special` 特效帧（来自 `Skill.wz`），以及技能与被动/位移/无敌技能的图标（`assets/ui/sk_<id>.webp`） |
 | `assets/jobs/`、`assets/ui/` | 职业图标（各职业招牌技能图标，32×32）、StatusBar 切片、状态图标（120/121/122/123/124/125/126/128/132 + 护盾/冰封/放逐）、物品图标 |
 
-素材总计约 121 MB（主要是 Boss 大尺寸像素帧；技能特效约 22 MB）。进入战斗时只加载当前阶段所需的 Boss 帧，后续阶段的帧在后台预取；当前职业的技能特效与动作帧在进入战斗前全部载入。
+素材总计 2271 个文件、约 56 MB——全部以**无损 WebP**导出（`compose.save_webp`：`lossless=True`，与 PNG 像素逐一相同，体积约为 PNG 的一半，之前 PNG 版约 121 MB）。点击「开始挑战」时**阻塞载入**的只有进入战斗立刻要用的部分（场景、空中监狱、背景、Boss 站立 / 移动 / 受击 / 死亡、起始阶段的全部招式与特殊技帧、小怪、当前职业动作帧与技能特效、UI，约 21–36 MB、600–800 个文件），按钮实时显示 `载入中 XX%`；每张图失败自动重试最多 2 次（`?r=n` 绕过缓存），没有硬超时，加载完成才会进入战斗，避免帧未就绪导致角色 / Boss 动作在施放瞬间「隐形」。**其余两个阶段的 Boss 帧**（约 27–38 MB）在开战 1.5 秒后于后台预取，切阶段时已就绪。之前 PNG 版在 15 秒硬超时后照常开战、未加载完的帧直接跳过绘制，在 GitHub Pages 慢速网络下就会出现「入场后角色 / Boss 技能看不见」。
 
 ## 数据来源
 
@@ -415,7 +415,7 @@ python extract.py
 ```
 
 - 依赖：Python 3 + `numpy`、`cryptography`、`Pillow`；首次全量导出约 3~5 分钟（Boss 三阶段大尺寸帧 + 地图 + 13 职业角色帧与技能特效），素材已存在时会按内容签名跳过。
-- 脚本会重写 `data.js`、`data.json`、`assets/`（`assets/map/arena.png`、`assets/map/jail.png`、`assets/map/bg/`、`assets/boss/<mobId>/`、`assets/boss/shared/`、`assets/boss/fx/`、`assets/mob/<mobId>/`、`assets/char/<jobKey>/`、`assets/ui/`、`assets/skills/`（含 `s<id>/` 特效帧）、`assets/jobs/`）。
+- 脚本会重写 `data.js`、`data.json`、`assets/`（`assets/map/arena.webp`、`assets/map/jail.webp`、`assets/map/bg/`、`assets/boss/<mobId>/`、`assets/boss/shared/`、`assets/boss/fx/`、`assets/mob/<mobId>/`、`assets/char/<jobKey>/`、`assets/ui/`、`assets/skills/`（含 `s<id>/` 特效帧）、`assets/jobs/`），所有帧均为无损 WebP（`compose.ASSET_EXT = "webp"`）。
 - 若要改职业预设（面板数值、技能顺序、装备外观、被动/位移/无敌映射、技能时长），改 `extract.py` 里的 `JOBS` / `JOB_GEAR`（13 个职业的套装部件、武器 id、常驻快速武器技能 id）/ `PASSIVE_MAP` / `MOBILITY_MAP` / `INV_MAP` / `CAST_TABLE` 后重新导出；攻速映射参数是 `SPEED_STEP` / `MAGE_BASE_SPEED` / `SPEED_LABELS`。
 
 ## 已知简化与局限
