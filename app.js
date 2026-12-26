@@ -408,7 +408,7 @@
         var key = cycle < 3200 ? "stand1" : cycle < 4600 ? "walk1" : "attack";
         var start = cycle < 3200 ? 0 : cycle < 4600 ? 3200 : 4600;
         var dur = key === "attack" ? 600 : 0;
-        var fr = A[key] ? pickFrame(A[key], start, dur, cycle) : null;
+        var fr = A[key] ? bodyFrame(A[key], key, start, dur, cycle) : null;
         var im = fr && img(fr.file);
         if (fr && ready(im)) {
           var fx = key === "walk1" ? 80 + Math.sin((cycle - 3200) / 1400 * Math.PI * 2) * 26 : 80;
@@ -520,15 +520,24 @@
   function pickFrame(frames, startAt, dur, t) {
     if (!frames || !frames.length) return null;
     if (frames.length === 1) return frames[0];
-    if (dur && dur > 0) {
-      var u = clamp((t - startAt) / dur, 0, 0.99999);
-      return frames[Math.min(frames.length - 1, Math.floor(u * frames.length))];
+    // Positive durations play once, preserving relative WZ delays even when stretched.
+    var total = framesDuration(frames);
+    var elapsed = Math.max(0, t - startAt);
+    var tt = dur > 0 ? elapsed * total / dur : elapsed % total;
+    for (var i = 0; i < frames.length; i++) {
+      tt -= frames[i].delay || 100;
+      if (tt < 0) return frames[i];
     }
-    var total = 0, d = [], i;
-    for (i = 0; i < frames.length; i++) { var dd = frames[i].delay || 120; d.push(dd); total += dd; }
-    var tt = ((t - startAt) % total + total) % total, acc = 0;
-    for (i = 0; i < frames.length; i++) { acc += d[i]; if (tt < acc) return frames[i]; }
     return frames[frames.length - 1];
+  }
+
+  function bodyFrame(frames, key, start, dur, t) {
+    // The three breathing poses play forward and back, 0-1-2-1.
+    if (key === "stand1" && frames.length === 3) {
+      var age = (t - start) % (framesDuration(frames) + frames[1].delay);
+      return age >= framesDuration(frames) ? frames[1] : pickFrame(frames, 0, 0, age);
+    }
+    return pickFrame(frames, start, dur, t);
   }
 
   function variantAssetPaths(v, paths) {
@@ -644,7 +653,7 @@
       S = {
         st: st, job: job, arch: job.arch, anims: B.chars[job.key].anims,
         sk: jobSkills(job), bind: bindingsFor(job), reverse: {},
-        held: { moveLeft: false, moveRight: false, down: false }, holdActs: {},
+        held: { moveLeft: false, moveRight: false, down: false },
         raf: null, lastTs: 0, acc: 0, ended: false
       };
       for (var act in S.bind) if (S.bind[act]) S.reverse[S.bind[act]] = act;
@@ -683,8 +692,7 @@
     e.preventDefault();
     if (act === "moveLeft" || act === "moveRight" || act === "down") { S.held[act] = true; return; }
     if (e.repeat) return;
-    // skills repeat while the key stays down (see pressHeldSkills in loop)
-    if (act.indexOf("skill") === 0) S.holdActs[act] = true;
+    if (act.indexOf("skill") === 0) S.st.input.heldSkills.unshift(+act.slice(5));
     if (act === "jump") S.st.press("jump");
     else if (act === "move") S.st.press("move");
     else if (act === "inv") S.st.press("inv");
@@ -699,12 +707,10 @@
     if (!kid) return;
     var act = S.reverse[kid];
     if (act === "moveLeft" || act === "moveRight" || act === "down") { S.held[act] = false; if (e.preventDefault) e.preventDefault(); }
-    else if (act) delete S.holdActs[act];
-  }
-  function pressHeldSkills() {
-    if (!S || S.st.over || $("resultMask").hidden === false) return;
-    for (var act in S.holdActs) {
-      if (act.indexOf("skill") === 0) S.st.press("skill:" + act.slice(5));
+    else if (act && act.indexOf("skill") === 0) {
+      var held = S.st.input.heldSkills;
+      var idx = held.indexOf(+act.slice(5));
+      if (idx >= 0) held.splice(idx, 1);
     }
   }
 
@@ -720,7 +726,6 @@
     S.acc += dt;
     var steps = 0, maxSteps = Math.ceil(250 / C.STEP);
     while (S.acc >= C.STEP && steps < maxSteps) {
-      pressHeldSkills();
       st.step(); S.acc -= C.STEP; steps++;
       handleEvents();
     }
@@ -794,6 +799,7 @@
           R.casts.push({
             skill: skc, startAt: ev.t, castMs: ev.castMs || (skc ? skc.castMs : 0) || 0, lockMs: ev.lockMs || 0,
             spd: ev.spd || 1,
+            marks: ev.marks.map(function (at) { return (at - ev.t) / ev.spd; }),
             x: ev.x, y: ev.y, facing: ev.facing, idx: ev.idx, invuln: !!ev.invuln, move: ev.move || null,
             reach: C.ARCH_REACH[S.arch] || 180
           });
@@ -805,7 +811,7 @@
           // per-hit impact: WZ 'hit' layer, or 'special' for skills that only have a special impact (暗杀, 创世之破)
           var hfm = skm && skm.fx ? ((skm.fx.hit && skm.fx.hit[0]) || (skm.fx.special && skm.fx.special[0])) || null : null;
           if (hfm && hfm.length) {
-            R.skillFx.push({ kind: "hit", frames: hfm, x: ev.x, y: ev.y, born: st.t, dur: framesDuration(hfm), facing: ev.facing, skillId: ev.skillId });
+            R.skillFx.push({ kind: "hit", frames: hfm, x: ev.x, y: ev.y, born: st.t, dur: framesDuration(hfm) * ev.spd, facing: ev.facing, skillId: ev.skillId });
           }
           break;
         }
@@ -1104,7 +1110,7 @@
     for (var i = 0; i < clips.length; i++) if (elapsed >= clips[i].startMs) cur = clips[i];
     if (!cur) cur = clips[0];
     if (!cur || !cur.frames || !cur.frames.length) return null;
-    return pickFrame(cur.frames, 0, 0, Math.max(0, elapsed - cur.startMs));
+    return pickFrame(cur.frames, cur.startMs, clips.length === 1 ? skill.castMs : cur.durMs, elapsed);
   }
   function castTarget(c, st) {
     var reach = c.reach || 180;
@@ -1138,7 +1144,7 @@
     else if (p.anim === "walk1") key = "walk1";
     if (!fr) {
       var frames = A[key] || A.stand1;
-      fr = pickFrame(frames, start, dur, st.t);
+      fr = bodyFrame(frames, key, start, dur, st.t);
     }
     var invKind = p.invulnKind || "";
     var alpha = 1;
@@ -1214,6 +1220,13 @@
       if (!sk) continue;
       var age = (st.t - c.startAt) / (c.spd || 1);
       if (age < 0) continue;
+      // Attached effects travel with a moving caster, then stay at the last position.
+      if (st.player.attack && st.player.attack.startAt === c.startAt) {
+        c.x = st.player.x; c.y = st.player.y;
+      } else if (st.t < c.startAt + c.lockMs) {
+        R.casts.splice(ci--, 1);
+        continue;
+      }
       var fxd = sk.fx || {};
       var effs = fxd.effect || [];
       for (var li = 0; li < effs.length; li++) {
@@ -1227,16 +1240,18 @@
           lead = Math.max(0, sk.hitMarks[0] - 100);
           stretch = Math.max(ld, sk.hitMarks[sk.hitMarks.length - 1] + 160 - lead);
         }
-        if (age < lead || age > lead + (stretch || ld) + 120) continue;
-        var f = pickFrame(layer, lead, stretch, age);
+        if (age < lead || age >= lead + (stretch || ld)) continue;
+        var f = pickFrame(layer, lead, stretch || ld, age);
         if (f) drawFrame(ctx, f, c.x, c.y, c.facing, cam, {});
       }
       var ball = fxLayer(fxd, "ball");
       if (ball && ball.length) {
-        var firstMark = (sk.hitMarks && sk.hitMarks.length) ? sk.hitMarks[0] : Math.round((sk.castMs || 300) * 0.5);
-        var fly = Math.min(360, Math.max(140, Math.round(firstMark * 0.6)));
-        var t0 = firstMark - fly, t1 = firstMark;
-        if (age >= t0 - 20 && age <= t1 + 50) {
+        var marks = c.marks;
+        for (var mi = 0; mi < marks.length; mi++) {
+          var t1 = marks[mi], gap = t1 - (marks[mi - 1] || 0);
+          var fly = Math.min(gap, 360, Math.max(140, Math.round(gap * 0.6)));
+          var t0 = t1 - fly;
+          if (age < t0 || age >= t1) continue;
           var u = clamp((age - t0) / Math.max(1, fly), 0, 1);
           var tg = castTarget(c, st);
           var fromX = c.x + c.facing * 22, fromY = c.y - 46;
@@ -1249,8 +1264,8 @@
     // per-hit impact flashes
     for (var hi = 0; hi < R.skillFx.length; hi++) {
       var sx = R.skillFx[hi];
-      if (st.t < sx.born || st.t > sx.born + sx.dur + 60) continue;
-      var sf = pickFrame(sx.frames, sx.born, 0, st.t);
+      if (st.t < sx.born || st.t > sx.born + sx.dur) continue;
+      var sf = pickFrame(sx.frames, sx.born, sx.dur, st.t);
       if (sf) drawFrame(ctx, sf, sx.x, sx.y, sx.facing, cam, {});
     }
     // movement trails
@@ -1685,7 +1700,7 @@
     $("btnBack").addEventListener("click", leaveBattle);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
-    window.addEventListener("blur", function () { if (S) { S.held.moveLeft = S.held.moveRight = S.held.down = false; S.holdActs = {}; } });
+    window.addEventListener("blur", function () { if (S) { S.held.moveLeft = S.held.moveRight = S.held.down = false; S.st.input.heldSkills.length = 0; S.st.queue.length = 0; S.st.buffered = null; } });
     window.__WINGS_DEBUG = { get S() { return S; }, kc: kc, ui: ui, R: R, onKeyDown: onKeyDown, preload: schedulePreload, LDSTAT: LDSTAT, IMG: IMG };
     schedulePreload(150);
     registerServiceWorker();

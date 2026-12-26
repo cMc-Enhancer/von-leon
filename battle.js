@@ -12,6 +12,11 @@
     STEP: 10,
     GRAVITY: 1500,
     PLAYER_SPEED: 190,
+    GROUND_ACCEL: 3000,
+    AIR_ACCEL: 540,
+    AIR_DRAG: 180,
+    FLASH_JUMP_SPEED: 480,
+    INPUT_BUFFER_MS: 110,
     JUMP_V: -680, // apex ~154 px, clears the 113 px laser-eye hit box for ~470 ms
     PRONE_SPEED: 0,
     PLAYER_HALF_W: 16,
@@ -154,7 +159,8 @@
       phaseIndex: cfg.startPhase, phase: variants[cfg.startPhase],
       phaseStartAt: 0, phaseEndsAt: cfg.phaseMinutes * 60000,
       events: [],
-      input: { move: 0, down: false },
+      input: { move: 0, down: false, heldSkills: [] },
+      buffered: null,
       queue: [],
       minions: [], hazards: [], zones: [], uid: 1,
       stats: {
@@ -217,7 +223,16 @@
       st.events.push(e);
     }
     st.drain = function () { var e = st.events; st.events = []; return e; };
-    st.press = function (cmd) { if (!st.over) st.queue.push(cmd); };
+    st.press = function (cmd) {
+      if (st.over || st.mode !== "fight" || st.scene !== "arena") return;
+      if (cmd === "jump" || cmd === "move" || cmd.indexOf("skill:") === 0) st.buffered = null;
+      // Treat a jump and a jump attack in the same 10 ms tick as a chord.
+      var last = st.queue[st.queue.length - 1];
+      if (cmd === "jump" && st.player.onGround && last && last.indexOf("skill:") === 0 &&
+          allowsAirCast(skills[+last.slice(6)])) {
+        st.queue.splice(st.queue.length - 1, 0, cmd);
+      } else st.queue.push(cmd);
+    };
 
     // ------------------------------------------------------------------ helpers
     function playerRect() {
@@ -266,6 +281,7 @@
       }
       p.statuses[id] = rec;
       if (id === DISEASE.STUN || id === DISEASE.FREEZE || id === DISEASE.SEDUCE) {
+        st.buffered = null;
         p.attack = null; p.item = null; p.knock = null; p.moveAct = null;
         p.lockUntil = Math.min(p.lockUntil, st.t);
         if (p.state === "attack" || p.state === "hurt") p.state = "idle";
@@ -342,7 +358,7 @@
       hitBase = hitBase || 0;
       var box = playerAttackBox(skill);
       var dark = statusActiveId(p, DISEASE.DARK);
-      var mark = { skillId: skill.id, markIdx: markIdx || 0, facing: p.facing, hitBoss: false, minionUids: [], x: p.x + p.facing * 70, y: p.y - 50 };
+      var mark = { spd: p.attack.spd, skillId: skill.id, markIdx: markIdx || 0, facing: p.facing, hitBoss: false, minionUids: [], x: p.x + p.facing * 70, y: p.y - 50 };
       if (dark && st.rng() < C.DARK_MISS) {
         emit("miss", { x: p.x, y: p.y - 80 });
         return;
@@ -409,8 +425,9 @@
       var v0 = dist * (1 - KB_DECAY_STEP) / DT;
       p.knock = { vx: dir * v0, until: st.t + C.KB_MS };
       p.attack = null; p.item = null; p.moveAct = null;
-      p.state = "hurt"; p.prone = false; p.doubleJumpUsed = false;
-      p.lockUntil = Math.max(p.lockUntil, st.t + C.KB_MS + 40);
+      p.state = "hurt"; p.prone = false;
+      p.lockUntil = st.t + C.KB_MS + 40;
+      st.buffered = null;
       p.anim = "jump"; p.animStart = st.t;
     }
 
@@ -482,16 +499,29 @@
     }
 
     // ------------------------------------------------------------------ player actions
+    function moveDirection() {
+      var dir = st.input.move | 0;
+      return statusActiveId(st.player, DISEASE.REVERSE) ? -dir : dir;
+    }
+    // Jump attacks are opt-in. Keep channeled, rush and full-map actions grounded.
+    var airSkills = ["1121008", "1221009", "1311001", "3220010", "4121007", "5221008"];
+    function allowsAirCast(skill) {
+      return skill && airSkills.indexOf(skill.id) >= 0;
+    }
+    function canJumpAgain(p) {
+      return p.mobility && p.mobility.kind === "doublejump" && !p.doubleJumpUsed;
+    }
     function tryJump() {
       var p = st.player;
       if (p.dead || p.jail || st.mode !== "fight" || st.scene !== "arena") return false;
       if (!p.onGround) {
         // mid-air jump press triggers 二段跳 for thief mobility jobs
         var mob = p.mobility;
-        if (canMove(p) && mob && mob.kind === "doublejump" && !p.doubleJumpUsed) {
+        if (canMove(p) && canJumpAgain(p)) {
           if (statusActiveId(p, DISEASE.SEAL)) { emit("blocked", { reason: "seal" }); return false; }
           if (p.mp < (mob.mpCon || 0)) { emit("blocked", { reason: "mp" }); return false; }
           p.mp -= mob.mpCon || 0; p.doubleJumpUsed = true;
+          p.vx = p.facing * C.FLASH_JUMP_SPEED * slowFactor(p);
           p.vy = C.DOUBLE_JUMP_V; p.prone = false;
           p.anim = "jump"; p.animStart = st.t; p.animDur = 0;
           st.stats.moveUses++;
@@ -500,7 +530,8 @@
         }
         return false;
       }
-      if (!canMove(p) || p.prone) return false;
+      if (!canMove(p) || st.input.down) return false;
+      p.vx = moveDirection() * C.PLAYER_SPEED * slowFactor(p);
       p.vy = C.JUMP_V; p.onGround = false; p.prone = false;
       p.anim = "jump"; p.animStart = st.t; p.animDur = 0;
       emit("jump", { x: p.x, y: p.y });
@@ -516,8 +547,8 @@
       if (!skill || p.dead || p.jail || st.mode !== "fight" || st.scene !== "arena") return false;
       if (st.t < p.lockUntil) return false;
       if (statusActiveId(p, DISEASE.STUN) || statusActiveId(p, DISEASE.FREEZE) || statusActiveId(p, DISEASE.SEDUCE)) return false;
+      if (!p.onGround && !allowsAirCast(skill)) return false;
       if (statusActiveId(p, DISEASE.SEAL)) { emit("blocked", { reason: "seal" }); return false; }
-      if (!p.onGround) return false;
       var cd = p.cooldowns[skill.id] || 0;
       if (st.t < cd) return false;
       if (p.mp < skill.mpCon) { emit("blocked", { reason: "mp" }); return false; }
@@ -562,7 +593,7 @@
         }
       }
       st.stats.casts++; st.stats.bySkill[skill.id].casts++;
-      emit("playerCast", { skillId: skill.id, name: skill.name, idx: idx, mpCon: skill.mpCon, role: skill.role, x: p.x, y: p.y, facing: p.facing, castMs: castMs, lockMs: lockMs, spd: spd, invuln: !!skill.invuln, move: skill.move || null });
+      emit("playerCast", { marks: p.attack.marks, skillId: skill.id, name: skill.name, idx: idx, mpCon: skill.mpCon, role: skill.role, x: p.x, y: p.y, facing: p.facing, castMs: castMs, lockMs: lockMs, spd: spd, invuln: !!skill.invuln, move: skill.move || null });
       return true;
     }
     function tryInv() {
@@ -591,8 +622,7 @@
       if (st.t < p.lockUntil || p.state === "attack" || p.state === "item" || p.knock) return false;
       if (st.t < p.mobReadyAt) return false;
       if (p.mp < (mob.mpCon || 0)) { emit("blocked", { reason: "mp" }); return false; }
-      var mv = st.input.move | 0;
-      if (statusActiveId(p, DISEASE.REVERSE)) mv = -mv;
+      var mv = moveDirection();
       var dir = mv !== 0 ? mv : p.facing;
       var nf = B.arena.floor;
       if (mob.kind === "teleport") {
@@ -637,7 +667,7 @@
         p.mobReadyAt = st.t + Math.max(mob.cooldownMs || 0, lockMs);
         if (!st.stats.bySkill[mob.id]) st.stats.bySkill[mob.id] = { name: mob.name, damage: 0, casts: 0, hits: 0 };
         st.stats.casts++; st.stats.bySkill[mob.id].casts++; st.stats.moveUses++;
-        emit("playerCast", { skillId: mob.id, name: mob.name, idx: -1, mpCon: mob.mpCon || 0, role: "move", x: p.x, y: p.y, facing: p.facing, castMs: castMs, lockMs: lockMs, invuln: false, move: { kind: mob.kind, dist: mob.dist, ms: mob.ms } });
+        emit("playerCast", { marks: p.attack.marks, skillId: mob.id, name: mob.name, idx: -1, mpCon: mob.mpCon || 0, role: "move", x: p.x, y: p.y, facing: p.facing, castMs: castMs, lockMs: lockMs, spd: 1, invuln: false, move: { kind: mob.kind, dist: mob.dist, ms: mob.ms } });
         return true;
       }
       return false;
@@ -748,17 +778,45 @@
       if (p.jail) { stepJail(p); return; }
       if (st.scene !== "arena") return;
 
-      // ---- discrete commands
+      // Finish the previous action before sampling facing or accepting a follow-up.
+      if (p.moveAct && st.t >= p.moveAct.until) { p.x = p.moveAct.x1; p.vx = 0; p.moveAct = null; }
+      if (p.state === "attack" && st.t >= p.lockUntil) { p.state = "idle"; p.attack = null; }
+      if (p.state === "item" && st.t >= p.lockUntil) { p.state = "idle"; p.item = null; }
+      var mv = moveDirection();
+      if (canMove(p) && mv && !(p.onGround && st.input.down)) p.facing = mv;
+
+      // Only fresh presses enter the single follow-up slot. Holding a skill never queues it.
       var q = st.queue; st.queue = [];
+      var pending = st.buffered;
+      st.buffered = null;
+      if (pending && pending.until >= st.t) q.unshift(pending.cmd);
+      else pending = null;
       for (var i = 0; i < q.length; i++) {
         var cmd = q[i];
-        if (cmd === "jump") { if (!tryJump()) { /* allow late step? ignore */ } }
+        var skill = cmd.indexOf("skill:") === 0 ? skills[+cmd.slice(6)] : null;
+        if (cmd === "jump" || cmd === "move" || skill) {
+          var waitGround = !p.onGround && ((cmd === "jump" && !canJumpAgain(p)) ||
+            (skill && !allowsAirCast(skill)) ||
+            (cmd === "move" && p.mobility && /^(assaulter|backdash)$/.test(p.mobility.kind)));
+          if (st.t < p.lockUntil || waitGround) {
+            if (p.lockUntil - st.t <= C.INPUT_BUFFER_MS && (!waitGround || p.vy > 0)) {
+              st.buffered = i === 0 && pending ? pending : { cmd: cmd, until: st.t + C.INPUT_BUFFER_MS };
+            }
+            continue;
+          }
+          st.buffered = null;
+        }
+        if (cmd === "jump") tryJump();
         else if (cmd === "move") tryMobility();
         else if (cmd === "inv") tryInv();
         else if (cmd === "super") trySuper();
         else if (cmd === "cure") tryCure();
         else if (cmd === "will") tryWill();
         else if (cmd.indexOf("skill:") === 0) tryCast(+cmd.slice(6));
+      }
+
+      for (var h = 0; !st.buffered && h < st.input.heldSkills.length && canMove(p); h++) {
+        if (tryCast(st.input.heldSkills[h])) break;
       }
 
       // ---- timed action hits (one per hit mark of the real cast animation)
@@ -773,10 +831,6 @@
         resolvePlayerAttack(p.attack.skill, p.attack.markHits[markIdx], markIdx, markIdx === p.attack.marks.length - 1, hitBase);
         if (st.over || st.mode !== "fight" || !p.attack) break;
       }
-      if (p.state === "attack" && st.t >= p.lockUntil) { p.state = "idle"; p.attack = null; p.moveAct = null; }
-      if (p.state === "item" && st.t >= p.lockUntil) { p.state = "idle"; p.item = null; }
-      if (p.moveAct && st.t >= p.moveAct.until) { p.x = p.moveAct.x1; p.moveAct = null; }
-
       // ---- movement
       var inp = st.input;
       var locked = st.t < p.lockUntil || p.state === "attack" || p.state === "item" || p.state === "hurt";
@@ -792,29 +846,21 @@
             // rush / backdash / dash travel (linear along a straight segment)
             var ma = p.moveAct;
             var u = clamp((st.t - ma.startAt) / Math.max(1, ma.until - ma.startAt), 0, 1);
-            if (st.t >= ma.until) { p.x = ma.x1; p.moveAct = null; }
-            else { var tx = ma.x0 + (ma.x1 - ma.x0) * u; vx = (tx - p.x) / DT; }
-          }
-          if (!vx) {
-            if (seduced) {
-              // 魅惑: forced prone, cannot move
-              vx = 0;
-              p.prone = true;
-            } else if (stunned || locked) {
-              vx = 0;
-            } else {
-              var mv = inp.move | 0;
-              if (mv !== 0 && statusActiveId(p, DISEASE.REVERSE)) mv = -mv;
-              if (inp.down && p.onGround) {
-                if (!p.prone) { p.prone = true; p.anim = "prone"; p.animStart = st.t; }
-                vx = 0;
-              } else {
-                if (p.prone) { p.prone = false; p.anim = "stand1"; p.animStart = st.t; }
-                if (mv !== 0) {
-                  p.facing = mv;
-                  vx = mv * C.PLAYER_SPEED * slowFactor(p);
-                }
-              }
+            var tx = ma.x0 + (ma.x1 - ma.x0) * u;
+            vx = (tx - p.x) / DT;
+          } else {
+            var speed = C.PLAYER_SPEED * slowFactor(p);
+            if (seduced) p.prone = true;
+            else if (!stunned && !locked) p.prone = inp.down && p.onGround;
+            if (!p.onGround && !stunned && !seduced) {
+              // Preserve launch momentum through a jump attack. Air steering is gradual.
+              var target = locked ? clamp(p.vx, -speed, speed) : mv * speed;
+              var change = (mv || locked ? C.AIR_ACCEL : C.AIR_DRAG) * DT;
+              vx = p.vx + clamp(target - p.vx, -change, change);
+            } else if (!stunned && !seduced && !locked && !p.prone) {
+              var step = C.GROUND_ACCEL * DT;
+              var prev = clamp(p.vx, -speed, speed);
+              vx = prev + clamp(mv * speed - prev, -step, step);
             }
           }
         }
@@ -822,7 +868,7 @@
       p.vx = vx;
       var nf = B.arena.floor;
       p.x = clamp(p.x + vx * DT, nf.x1, nf.x2);
-      if (p.moveAct && vx) p.x = clamp(p.x, nf.x1, nf.x2);
+      if (p.x === nf.x1 || p.x === nf.x2) p.vx = 0;
       if (!p.onGround) {
         p.vy += C.GRAVITY * DT;
         p.y += p.vy * DT;
@@ -830,15 +876,16 @@
           p.y = nf.y; p.vy = 0; p.onGround = true; p.lastGroundedAt = st.t; p.doubleJumpUsed = false;
           emit("land", { x: p.x });
         }
-        p.anim = "jump"; p.animStart = p.animStart;
-      } else {
+        if (!p.attack && p.anim !== "jump") { p.anim = "jump"; p.animStart = st.t; }
+      }
+      if (p.onGround) {
         p.y = nf.y;
         if (p.knock) { if (p.anim !== "jump") { p.anim = "jump"; p.animStart = st.t; } }
         else if (locked || p.moveAct) { /* anim set by action */ }
         else if (seduced) { if (p.anim !== "prone") { p.anim = "prone"; p.animStart = st.t; } }
         else if (stunned) { if (p.anim !== "stand1" && p.anim !== "prone") { p.anim = "stand1"; p.animStart = st.t; } }
-        else if (p.prone) { p.anim = "prone"; }
-        else if (Math.abs(vx) > 1) { if (p.anim !== "walk1") { p.anim = "walk1"; p.animStart = st.t; } }
+        else if (p.prone) { if (p.anim !== "prone") p.animStart = st.t; p.anim = "prone"; }
+        else if (Math.abs(p.vx) > 1) { if (p.anim !== "walk1") { p.anim = "walk1"; p.animStart = st.t; } }
         else { if (p.anim !== "stand1") { p.anim = "stand1"; p.animStart = st.t; } }
       }
     }
