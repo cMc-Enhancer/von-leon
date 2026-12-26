@@ -2,7 +2,7 @@
 
 > **在线试玩：<https://cmc-enhancer.github.io/von-leon/>**（GitHub Pages，电脑浏览器打开即可）
 >
-> 发布仓库只包含可直接运行的静态页面：`index.html`、`style.css`、`app.js`、`battle.js`、`data.js`、`sw.js` 与 `assets/`（2271 个 WebP：小图无损、大图有损 q85，约 40 MB），存放在 `G:\Game\WingsMS\von-leon`；数据提取脚本 `extract.py` / `wz.py` / `compose.py` 与回归机器人 `test_bot.js` 不在仓库内；下方文档保留完整的数据来源与规则说明。
+> 发布仓库只包含可直接运行的静态页面：`index.html`、`style.css`、`app.js`、`battle.js`、`data.js`、`sw.js` 与 `assets/`（2271 个 WebP：小图无损、大图有损 q85，约 40 MB），存放在 `G:\Game\von-leon-demo\von-leon`；数据提取脚本 `extract.py` / `wz.py` / `compose.py` 与回归机器人 `test_bot.js` 不在仓库内；下方文档保留完整的数据来源与规则说明。
 
 
 用 WingsMS 客户端本地 `.wz` 文件里的真实数据驱动的纯前端动作小游戏：选择 13 个职业之一（冒险家 12 + 龙神），
@@ -24,7 +24,7 @@
 如果浏览器限制 `file://` 下的本地脚本，或者想重新生成数据后用本地服务器访问：
 
 ```powershell
-python -m http.server 8765 --directory G:/Game/WingsMS/demo
+python -m http.server 8765 --directory G:/Game/von-leon-demo/demo
 # 浏览器打开 http://localhost:8765
 ```
 
@@ -430,7 +430,7 @@ range 以 Boss **朝左** 为基准：`lt` 为远端（负 x 为前方），`rb`
 ## 数值验证（机器人）
 
 ```powershell
-cd G:/Game/WingsMS/demo
+cd G:/Game/von-leon-demo/demo
 node test_bot.js all 0 2 3 4        # 13 职业 × 4 种子，初始阶段 0，每阶段 2 分钟，小怪受击 3 次
 node test_bot.js hero 2 1.5 5 2 -v  # 指定职业/配置，-v 打印战斗日志，最后一个数字是 trace 步数（可选）
 ```
@@ -442,7 +442,7 @@ node test_bot.js hero 2 1.5 5 2 -v  # 指定职业/配置，-v 打印战斗日�
 ## 重新生成数据
 
 ```powershell
-cd G:/Game/WingsMS/demo
+cd G:/Game/von-leon-demo/demo
 python extract.py
 ```
 
